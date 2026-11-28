@@ -6,9 +6,8 @@
  * accessors and emits `loader/volatile-update` on this fiber —
  * `settings.register()`/`watch()` no longer exist. These tests pin the
  * adaptation layer (`plainProxyConfig`) and the
- * end-to-end `apply()` behaviour on such a host, including the two behaviours
- * that differ from the old host: the multimodal mirror stands down, and the
- * settings document is addressed by entry id rather than namespace.
+ * end-to-end `apply()` behaviour on such a host, including that the settings
+ * document is addressed by entry id rather than by a registered namespace.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

@@ -74,7 +74,6 @@ export interface TestResult {
   status?: number
   latencyMs?: number
   viaProxy?: boolean
-  multimodal?: boolean
   code?: string
   message?: string
 }
@@ -495,12 +494,11 @@ function officialFaceOf(form: ConfigFormFace): OfficialScopeFace {
 /**
  * The settings binder, provided as the `llmProxySettings` service.
  *
- * Three host generations are covered by one scope face:
+ * Two host surfaces are covered by one scope face:
  *   - dsh ≥ 0.1.7: `configForms.get(entryId)` — the document derived from the
  *     plugin's volatile Config, addressed by the Loader entry id.
- *   - dsh 0.1.2–0.1.6: `settingsScope.bind({ namespace })`.
- *   - any host whose official document never settles (rc.6 namespace
- *     allowlist, unreachable document): the loopback bridge.
+ *   - any host whose official document is not reachable (service not up yet, or
+ *     a host that does not provide it): the loopback bridge.
  * The official document always wins while it reports ready, so the Host stays
  * the authority and the bridge is only ever a stand-in.
  */
@@ -508,10 +506,8 @@ export class LlmProxySettingsBinder extends Service {
   /**
    * True when `bind()` resolved the document through the official
    * `configForms` service — i.e. a dsh ≥ 0.1.7 host. On those hosts the built-in
-   * 模型列表 settings page owns every model's `inputModalities` and the host half
-   * of this plugin stands its mirror down (see `syncMultimodal`), so the card
-   * hides the multimodal switch rather than offering a control that changes
-   * nothing.
+   * 模型列表 settings page owns every model's `inputModalities`, so the card
+   * shows a hint instead of offering a control that would change nothing.
    */
   officialDocument = false
 
@@ -524,8 +520,8 @@ export class LlmProxySettingsBinder extends Service {
     const bridge = (): ProxyModelScope => new BridgeScopeController((input, init) => fetch(input, init))
 
     // dsh ≥ 0.1.7 only: the document is addressed by the Loader entry id through
-    // the official `configForms` service. The pre-0.1.7 `settingsScope` binder is
-    // gone from the host, and this release dropped support for that generation.
+    // the official `configForms` service. The pre-0.1.7 `settingsScope` binder no
+    // longer exists on the host, and this release dropped support for it.
     const forms = configFormsOf(ctx)
     let primary: OfficialScopeFace | undefined
     const documentKey = LLM_PROXY_ENTRY_ID

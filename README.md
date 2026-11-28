@@ -4,26 +4,25 @@
 
 > Fork 自 [@superfish058/dsh-llm-proxy](https://github.com/superfish058/dsh-llm-proxy)（v1.1.0）。
 >
-> 支持 DSH 0.1.2-rc.1，新增「直连失败自动回退代理」（参考[@sg88/dsh-proxy-switch](https://github.com/sg88/dsh-proxy-switch)），~~由 [@leg-anpiluo](https://github.com/leg-anpiluo) 维护。~~ ~~并不会维护~~ 
+> 支持 DSH ≥ 0.1.7，新增「直连失败自动回退代理」（参考[@sg88/dsh-proxy-switch](https://github.com/sg88/dsh-proxy-switch)）
 
 DSH 模型代理插件：给请求按「目标域名」分流——选中的模型走代理，其余直连并在**直连失败时自动回退代理**，另带失败自动重试。
 
 ## 它是干嘛的
 
-- **按模型走代理**：在 DSH 设置页（插件 → 可配置插件 → 模型代理）勾选需要走代理的模型（如 `deepseek-v4-flash`），该模型的请求自动经 `proxyHost:proxyPort`（默认 `127.0.0.1:7897`，即 Clash）转发；未勾选的模型（DeepSeek、小米、通义等国内 API）保持直连。路由按模型的 **API 地址（baseURL host）** 生效：选中一个模型后，同一地址下的所有模型都会走代理（例如 B.AI 的 `deepseek-v4-flash` 与 `deepseek-v4-flash-vision-exp` 共享 `api.b.ai`）。
+- **按模型走代理**：在 DSH 设置页（插件 → 模型代理）勾选需要走代理的模型（如 `deepseek-v4-flash`），该模型的请求自动经 `proxyHost:proxyPort`（默认 `127.0.0.1:7897`，即 Clash）转发；未勾选的模型（DeepSeek、小米、通义等国内 API）保持直连。路由按模型的 **API 地址（baseURL host）** 生效：选中一个模型后，同一地址下的所有模型都会走代理（例如 B.AI 的 `deepseek-v4-flash` 与 `deepseek-v4-flash-vision-exp` 共享 `api.b.ai`）。
 - **直连失败自动回退（v2.0.0）**：所有**没有**走代理的请求——网络搜索、web_fetch、国内模型 API 等一切走全局 `fetch` 的目标——直连传输层失败（连接拒绝 / DNS 失败 / 超时 / 连接重置，且响应尚未开始）时，自动经回退代理重发一次。回退端点默认复用主代理（`proxyHost:proxyPort`），可用 `failoverProxy` 指定专用地址（`http://` / `https://` / `socks5://`）。走代理的模型不参与回退（它们本就没有直连路径）；本机服务（localhost / 127.0.0.1 / ::1）永不回退；流式请求体不可重放时不回退。
 - **失败主机负缓存**：某地址回退成功后，在 `negativeCacheTtlMs` 窗口内（默认 60s）直接走代理，不再重复支付直连超时；窗口内直连一旦成功立即恢复直连优先。
 - **失败自动重试**：对断连（连接已建立后的 ECONNRESET 等）、HTTP 429 限流、5xx 错误自动重试（默认 3 次、间隔 1s），减少免费额度被瞬时错误打断。CONNECT 级失败由回退层处理，重试只管「已连上后」的中途断开与状态码，不会反复锤打死路径。
 - **模型列表与官方一致**：只配了 `apiKeyEnv`、没写 `models` 的 provider（如 `xiaomi`），其模型从 pi-ai 内置目录（`@earendil-works/pi-ai`）回退补齐；`llm-deepseek` 命名空间即使保持默认空文档（`llm-deepseek: {}`）也回退官方内置目录（`https://api.deepseek.com` + `DEEPSEEK_API_KEY`），`deepseek-official/*` 模型开箱可用。勾选列表与 DSH 官方模型选择器完全同步。
 - **retryPolicy 镜像**：卡片上的 `retries`/`retryIntervalMs` 会镜像进被勾选 provider 的官方 `retryPolicy`（驱动设置页可见的 `(retry/maximum)` 提示），取消勾选自动还原官方默认值——一套配置同时驱动传输层重试与官方重试 UI。
-- **多模态模型镜像**：DSH 官方模型声明里，部分**支持图像识别**的模型（如 `deepseek-v4-flash-vision-exp`）没有可供用户勾选「图像输入」的配置入口，选中后发图会被 DSH 以 `UNSUPPORTED_CONTENT` 拒绝。在设置卡「多模态模型」区勾选这些模型后，插件把 `image` 写进所属 provider 的模型声明（pi-ai 的 `models[].input` / 目录型 `modelOverrides[].input`，官方 DeepSeek 的 `models[].inputModalities`），使 DSH 允许对该模型发图；取消勾选自动还原官方默认。注意：该功能只对真正支持图像输入的模型（如 vision 模型）有意义，纯文本模型（如 `deepseek-v4-flash`）勾选后 DSH 虽放行，实际请求仍会因模型不支持图像而报错。
-- **测试连接**：走代理的模型列表每行新增「测试连接」按钮，探测请求走插件自己的全局 dispatcher（即真实代理路径：勾选模型经代理、其余直连），返回 HTTP 状态 / 耗时 / 经代理或直连 / 多模态开启状态；失败时直接显示提供方返回的错误 body（脱敏、截断），如 B.AI 的 `max_tokens` 限制一眼可见。注意：测试走**已保存**的配置——改了勾选后请先点「保存」再测试。
+- **测试连接**：走代理的模型列表每行新增「测试连接」按钮，探测请求走插件自己的全局 dispatcher（即真实代理路径：勾选模型经代理、其余直连），返回 HTTP 状态 / 耗时 / 经代理或直连；失败时直接显示提供方返回的错误 body（脱敏、截断），如 B.AI 的 `max_tokens` 限制一眼可见。注意：测试走**已保存**的配置——改了勾选后请先点「保存」再测试。
 - **保存即生效，无需重启**：设置写入 `llm-proxy` 命名空间后运行时整体替换 dispatcher，不碰 `settings.yaml` 里的供应商配置。冷启动时若 provider 命名空间（`llm-pi-ai`/`llm-deepseek`）尚未注册，插件会带退避重试直到可解析代理域名，不再需要手动"恢复默认再保存"。
 
 ## 用什么技术
 
 - **undici 全局 Dispatcher 注入**：`RetryAgent(FailoverDispatcher(RoutingDispatcher))` 挂到 Node 全局——`RoutingDispatcher`（按 hostname 路由：选中模型 host → ProxyAgent，其余直连）、`FailoverDispatcher`（直连路径的回退 + 负缓存）、官方 `RetryAgent`（429/5xx 与中途断开重试）。LLM 请求与搜索、web_fetch 等（OpenAI SDK → undici fetch）自动经过它，位于 LLM 适配器之下、供应商之上。
-- **Cordis 插件**：宿主侧注册 `llm-proxy` 设置命名空间（`lib/settings.js`）；浏览器侧设置卡片（`src/client/`，挂 `settings.plugin.item` slot，走官方 transport、bridge 兜底）。
+- **Cordis 插件**：宿主侧设置文档由插件 `volatile()` 后的 Config 派生（`lib/settings.js`），按 loader entry id `dsh-proxy` 寻址；浏览器侧设置卡片（`src/client/`，挂 `plugins.item` slot，走官方 `configForms`、bridge 兜底）。
 - **客户端构建**：tsdown（Rolldown）打包 `lib/client.js`，经 `window.__ModuleLoader__` 注入前端。
 
 ## 适合什么场景
@@ -56,7 +55,7 @@ dsh plugin --profile web add C:/path/to/dsh-llm-proxy
 | 与官方出站代理共存 | DSH ≥ 0.1.3 | 宿主在插件加载前已装好 `@deepseek-ai/dsh-http-proxy` 的全局 dispatcher（读 `HTTP_PROXY`/`HTTPS_PROXY`）。插件不再用私有 Agent 覆盖**直连**路径，而是**链接**到它——本机出站策略继续生效，插件只接管「走代理的模型」那部分 host；卸载时也绝不关闭宿主的 dispatcher |
 | `@earendil-works/pi-ai` | 可选（peer） | 宿主（dsh-llm-pi-ai）提供时模型目录与官方选择器同步；未提供时目录型 provider 显示占位行 |
 
-> **多模态（输入类型）**：自 v2.2.0 起由 DSH 自己的「模型」设置页统一管理（模型列表里直接配置输入类型），插件不再提供开关，设置卡里只留一行提示——两边都写会互相覆盖。
+> **多模态（输入类型）**：由 DSH 自己的「模型」设置页统一管理（模型列表里直接配置输入类型），插件不提供开关，设置卡里只留一行提示——两边都写会互相覆盖。该能力自 v2.2.0 起移出本插件。
 
 ## 配置
 
@@ -75,7 +74,7 @@ dsh plugin --profile web add C:/path/to/dsh-llm-proxy
 
 **最快方式**：设置页（插件 → 模型代理）的「走代理的模型」列表里，每行有「测试连接」按钮，点击即向该模型发一次最小探测请求（走插件自己的全局 dispatcher，即真实代理路径）：
 
-- ✓ 连接成功：显示 `状态 · 耗时 · 经代理/直连 · 多模态已开启`（如 `✓ 连接成功 · 200 · 38ms · 经代理 · 多模态已开启`）
+- ✓ 连接成功：显示 `状态 · 耗时 · 经代理/直连`（如 `✓ 连接成功 · 200 · 38ms · 经代理`）
 - ✗ 连接失败：直接显示脱敏后的提供方错误原因（认证失败、限流、`max_tokens` 限制等），一眼定位问题
 
 > 注意：测试走的是**已保存**的配置——改了代理勾选/代理地址后，先点「保存」再测试；测试只验证一次非流式探测，流式/长对话仍建议用真实会话确认。

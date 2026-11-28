@@ -24,10 +24,7 @@ import type { ReactNode } from 'react'
 // being bound by name — a named import of the wrong generation is `undefined`
 // at runtime and renders as "Element type is invalid".
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-// Type-only: pulls the ui-settings-plugins SlotMap merge (the
-// 'settings.plugin.item' entry the configurable tab declares at runtime).
-import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
+import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import { pickChevronIcon } from './chevron.tsx'
 import type {
   FieldWrite, ProxyModelRow, ProxyModelScope, ProxyModelSnapshot, TestResult,
@@ -48,21 +45,23 @@ export interface ProxyModelCardInjected {
 /**
  * Props delivered by the slot outlet (inject face spread flat).
  *
- * Two hosts deliver this card: dsh ≤ 0.1.6 sends the keyed
- * `settings.plugin.item` props (no subject — the card *is* the row), while
- * dsh ≥ 0.1.7 sends `plugins.item` props, which carry the render subject. The
- * host renders that slot three times: `{ view: 'summary' }` for the list row's
- * description and for the detail header, and `{ view: 'page', form }` for the
- * detail body. `form` is the host's own `{ state, mutate }` projection of the
- * config controller — not the live controller — so the card keeps binding the
- * `configForms` document itself (reactive subscribe + set/unset/recover), which
- * that projection cannot offer.
+ * The card is registered on the `plugins.item` root list slot (declared at
+ * runtime by @deepseek-ai/dsh-client-ui-plugin-manager), which the host renders
+ * three times: `{ view: 'summary' }` twice (the list row's description and the
+ * detail header) and `{ view: 'page', form }` once (the detail body). `form` is
+ * the host's own `{ state, mutate }` projection of the config controller — not
+ * the live controller — so the card keeps binding the `configForms` document
+ * itself (reactive subscribe + set/unset/recover), which that projection cannot
+ * offer.
+ *
+ * Typed structurally rather than through `PropsRuntime<'plugins.item'>`: that
+ * would require importing the plugin-manager's SlotMap merge, and this card
+ * reads nothing else off the owner props.
  */
 export type ProxyModelCardProps =
-  PropsRuntime<'settings.plugin.item'>
-  & InjectFace<ProxyModelCardInjected>
+  InjectFace<ProxyModelCardInjected>
   & {
-    /** Which rendering of the root list slot this is (dsh ≥ 0.1.7). */
+    /** Which rendering of the root list slot this is. */
     view?: 'summary' | 'page'
     /** Host-supplied `{ state, mutate }` projection for the page view. */
     form?: unknown

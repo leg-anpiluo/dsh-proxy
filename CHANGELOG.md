@@ -1,5 +1,27 @@
 # Changelog
 
+## v2.2.0 (2026-11-28)
+
+**正式版：DSH 下限抬到 0.1.7（破坏性）+ 兼容性复核到 0.2.3-alpha.3 + 文档与残留代码清理。** 0.1.0–0.1.6 用户请留在 `@anpiluo/dsh-proxy@2.1.x`。
+
+### 破坏性变更（相对 2.1.x）
+
+- **不再支持 DSH 0.1.0–0.1.6**。该区间缺少 `configForms` 服务与 `plugins.item` 根列表槽，且由内置「模型列表」页之外的写者管理 `inputModalities`。低于下限时宿主半边打一条明确日志后保持不介入（不崩、不装 dispatcher），客户端不再注册旧槽位。
+- **新增 `engines.dsh: ">=0.1.7-0 <0.3.0"`**：DSH ≥ 0.2.1-alpha.4 会在**安装/启用**时读它判定兼容，低于下限的宿主将无法安装本插件（此前是运行时日志不介入）。下界写 `-0` 因为 semver 的 `>=0.1.7` 不把预发布算在内，会把已实测通过的 `0.1.7-rc.2` 判为不满足；上界 `<0.3.0` 预留未来破坏性升级的拦截。注意 npm 自身只校验 `engines.node`。
+- **`multimodalModels` 配置项与整个多模态镜像特性删除**：≥ 0.1.7 由 DSH 自己的「模型列表」设置页拥有输入类型，两个写者会互相覆盖。设置卡改为一行提示，指明去官方页配置。已保存的 `multimodalModels` 字段会被**静默忽略**（不报错、不清洗），无迁移动作。
+
+### 兼容性
+
+- **复核到 DSH 0.2.3-alpha.3**：在隔离 `DSH_HOME` + 独立端口上真机挂载 0.2.1-rc.5 / 0.2.2-rc.5 / 0.2.3-alpha.3 三代宿主，设置文档 describe/mutate 往返、`loader/volatile-update` 驱动的 dispatcher 重建、全局 dispatcher 归属、设置桥 `/models`、client bundle 的 5 个 externals、chevron 属性查找链全部通过；单测 106/106、client 17 项。
+- **0.2.3-alpha.2 起客户端有三处硬变更，本插件均不受影响**（已实测）：`ui-slots`/`ui-primitives`/`ui-dockkit` 改为 `immediately` 动态包（浏览器 `require` 包根仍等价 `<pkg>/client`，externals 继续可解析）；React 18.3 → 19.3（本插件无 `defaultProps`/`findDOMNode`/`ReactDOM.render`，`useRef` 已传参，用真实 React 19.3.1 渲染真实 bundle 的 summary/page 两视图通过）；每个 Slot 新增必需 `useTheme` 标准 prop 且 list 槽多一层 `[data-slot-item]` 行根（本插件不使用 `useTheme`、不依赖出口直选）。
+
+### 清理与修正
+
+- **文档**：README 移除已删的多模态小节与「多模态已开启」测试输出，设置页路径改「插件 → 模型代理」，槽位名 `settings.plugin.item` → `plugins.item`，开头支持声明改 ≥ 0.1.7；`cordis.patch.yml` 头注释从 v2.1.0/0.1.2–0.1.6 更新为 v2.2.0/0.1.7 下限，删 `multimodalModels` 说明并**补上遗漏的 `directFailoverTimeoutMs`**（v2.1.1 新增的配置项此前未记录）。
+- **死代码**：删除 `lib/connection-test.js` 中恒为 `false` 的 `isMultimodal()` 及其结果字段 `multimodal`（连同 `TestResult.multimodal` 类型与前端读取）、未引用的 locale 键 `multimodalBadge`。
+- **类型层**：`ProxyModelCard` 的属性类型改为结构声明，不再引 `@deepseek-ai/dsh-client-ui-settings-plugins` 的 SlotMap 合并（该 devDependency 因此无人引用，一并移除）。
+- **发布元数据**：`files` 白名单补 `CHANGELOG.md`（此前装机用户看不到变更说明）；lockfile 根版本从 2.1.0 同步到 2.2.0。
+
 ## v2.2.0-alpha.1 (2026-10-25)
 
 **支持范围收窄（破坏性）+ 相应删码：DSH 下限抬到 0.1.7。** 预发布版本，未打正式版号；0.1.x 用户请留在 `@anpiluo/dsh-proxy@2.1.x`。

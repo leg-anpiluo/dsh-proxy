@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Config, plainProxyConfig } from '../lib/index.js'
+import { Config, plainProxyConfig, resolveProxyHosts } from '../lib/index.js'
 /**
  * Resolved plain configuration — the shape a pre-0.1.7 host hands over.
  * The schema itself now parses volatile fields into live references
@@ -69,6 +69,57 @@ const BAI_PROVIDERS = {
 }
 
 const BAI_KEY = 'b-ai/deepseek-v4-flash-vision-exp'
+
+test('modern DeepSeek routes use the host deployment and model adapter', async () => {
+  const seam = { describe: () => [{ ns: 'llm-deepseek-account', value: {} }] }
+  const key = 'deepseek-account/deepseek-flash'
+  const origin = 'https://account.example.test/'
+  const auth = {
+    routeKind: (provider) => provider === 'deepseek-account' ? 'account' : undefined,
+    candidates: (request) => {
+      assert.equal(request.billing, 'account')
+      return [{ endpoint: origin }]
+    },
+  }
+  assert.deepEqual(resolveProxyHosts(seam, [key], undefined, auth), ['account.example.test'])
+
+  const calls = []
+  const result = await runConnectionTest(seam, key, {
+    getDeepSeekAuth: () => auth,
+    getLlm: () => ({
+      async *stream(options) {
+        calls.push(options)
+        yield { type: 'finish', reason: { kind: 'max-tokens' } }
+      },
+    }),
+    routeUsesProxy: (url) => url === origin,
+    fetchImpl: () => assert.fail('the host adapter owns this request'),
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.viaProxy, true)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].provider, 'deepseek-account')
+  assert.equal(calls[0].model, 'deepseek-flash')
+  assert.ok(calls[0].signal instanceof AbortSignal)
+})
+
+test('modern DeepSeek authentication failures do not expose provider details', async () => {
+  const seam = makeSeam()
+  const result = await runConnectionTest(seam, 'deepseek-official/deepseek-flash', {
+    getDeepSeekAuth: () => ({
+      routeKind: () => 'api-key',
+      candidates: () => [{ endpoint: 'https://api.deepseek.com/' }],
+    }),
+    getLlm: () => ({
+      async *stream() {
+        yield { type: 'finish', reason: { kind: 'error', failure: { status: 401, message: 'private-provider-details' } } }
+      },
+    }),
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.status, 401)
+  assert.doesNotMatch(JSON.stringify(result), /private-provider-details/)
+})
 
 test('chatCompletionsURL normalizes base URLs', () => {
   assert.equal(chatCompletionsURL('https://api.b.ai/v1'), 'https://api.b.ai/v1/chat/completions')

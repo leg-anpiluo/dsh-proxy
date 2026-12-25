@@ -27,7 +27,7 @@ import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import { pickChevronIcon } from './chevron.tsx'
 import type {
-  FieldWrite, ProxyModelRow, ProxyModelScope, ProxyModelSnapshot, TestResult,
+  FieldWrite, ProxyModelCatalog, ProxyModelRow, ProxyModelScope, ProxyModelSnapshot, TestResult,
 } from './settings-scope.ts'
 import type { en } from './locales.ts'
 import styles from './proxy-model.module.css'
@@ -267,8 +267,8 @@ function CardBody(props: Required<ProxyModelCardInjected>): ReactNode {
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const hydratedRef = useRef(false)
-  const [models, setModels] = useState<ProxyModelRow[]>([])
-  const [modelsError, setModelsError] = useState<string | null>(null)
+  const [catalog, setCatalog] = useState<ProxyModelCatalog | 'unavailable' | null>(null)
+  const models = catalog === 'unavailable' ? [] : catalog?.models ?? []
   const [testingKey, setTestingKey] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
 
@@ -282,17 +282,16 @@ function CardBody(props: Required<ProxyModelCardInjected>): ReactNode {
 
   // Fetch the selectable model list from the host bridge (once the body shows).
   useEffect(() => {
-    if (models.length > 0 || modelsError !== null) return
     let cancelled = false
     scope.listModels()
-      .then((rows) => {
-        if (!cancelled) setModels(rows)
+      .then((result) => {
+        if (!cancelled) setCatalog(result)
       })
       .catch(() => {
-        if (!cancelled) setModelsError(t('statusUnavailable'))
+        if (!cancelled) setCatalog('unavailable')
       })
     return () => { cancelled = true }
-  }, [models.length, modelsError, scope, t])
+  }, [scope])
 
   if (snapshot.status === 'loading') {
     return <p className={styles.status}>{t('statusLoading')}</p>
@@ -416,50 +415,52 @@ function CardBody(props: Required<ProxyModelCardInjected>): ReactNode {
       <div className={styles.field}>
         <span className={styles.fieldLabel}>{t('fieldProxiedModels')}</span>
         <span className={styles.fieldHint}>{t('fieldProxiedModelsHint')}</span>
-        {modelsError !== null
-          ? <p className={styles.status}>{modelsError}</p>
-          : models.length === 0
-            ? <p className={styles.status}>{t('statusLoading')}</p>
-            : (
-              <ul className={styles.rowList}>
-                {form.proxiedModels.map((key) => {
-                  const row = models.find((m) => m.key === key)
-                  const result = testResults[key]
-                  return (
-                    <li key={key} className={styles.rowWrap}>
-                      <div className={styles.row}>
-                        <span className={styles.rowLabel}>{row ? rowLabel(row) : key}</span>
-                        <button
-                          type="button"
-                          className={styles.rowTest}
-                          data-testid="test-proxied-model"
-                          disabled={testingKey !== null}
-                          onClick={() => { void handleTest(key) }}
-                        >
-                          {testingKey === key ? t('testing') : t('test')}
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.rowRemove}
-                          data-testid="remove-proxied-model"
-                          onClick={() => toggleModel(key)}
-                        >
-                          {t('remove')}
-                        </button>
-                      </div>
-                      {result !== undefined && (
-                        <span
-                          className={`${styles.testResult} ${result.ok ? styles.testResultOk : styles.testResultError}`}
-                          data-testid="test-proxied-result"
-                        >
-                          {result.ok ? '✓ ' : '✗ '}{result.ok ? t('testOk') : t('testFail')}{formatTestDetail(result)}
-                        </span>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
+        {catalog === null && <p className={styles.status}>{t('statusLoading')}</p>}
+        {catalog === 'unavailable' && <p className={styles.status}>{t('modelCatalogUnavailable')}</p>}
+        {catalog && catalog !== 'unavailable' && catalog.warnings.map((warning) => (
+          <p key={warning} className={styles.status}>{t(warning)}</p>
+        ))}
+        {catalog && catalog !== 'unavailable' && models.length === 0 && <p className={styles.status}>{t('modelCatalogEmpty')}</p>}
+        {form.proxiedModels.length > 0 && (
+          <ul className={styles.rowList}>
+            {form.proxiedModels.map((key) => {
+              const row = models.find((m) => m.key === key)
+              const result = testResults[key]
+              return (
+                <li key={key} className={styles.rowWrap}>
+                  <div className={styles.row}>
+                    <span className={styles.rowLabel}>{row ? rowLabel(row) : key}</span>
+                    <button
+                      type="button"
+                      className={styles.rowTest}
+                      data-testid="test-proxied-model"
+                      disabled={testingKey !== null}
+                      onClick={() => { void handleTest(key) }}
+                    >
+                      {testingKey === key ? t('testing') : t('test')}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.rowRemove}
+                      data-testid="remove-proxied-model"
+                      onClick={() => toggleModel(key)}
+                    >
+                      {t('remove')}
+                    </button>
+                  </div>
+                  {result !== undefined && (
+                    <span
+                      className={`${styles.testResult} ${result.ok ? styles.testResultOk : styles.testResultError}`}
+                      data-testid="test-proxied-result"
+                    >
+                      {result.ok ? '✓ ' : '✗ '}{result.ok ? t('testOk') : t('testFail')}{formatTestDetail(result)}
+                    </span>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
         <select
           className={styles.select}
           data-testid="add-proxied-model"

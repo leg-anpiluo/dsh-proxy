@@ -77,7 +77,7 @@ function loadBundle(primitivesExports) {
  * @param primitivesExports - the host's primitives module object.
  * @returns the component registered on `plugins.item` (dsh ≥ 0.1.7).
  */
-function renderSetup(primitivesExports) {
+function renderSetup(primitivesExports, supportsBundleSlot = false) {
   const mod = loadBundle(primitivesExports)
   const registered = []
   const ctx = {
@@ -86,16 +86,17 @@ function renderSetup(primitivesExports) {
     on: () => () => {},
     locale: { register: () => {}, bind: () => (key) => key },
     slots: {
+      spec: (name) => supportsBundleSlot && name === 'plugins.bundle.config' ? { kind: 'keyed' } : undefined,
       inject: (name, generator) => { for (const handle of generator()) void handle },
       register: (options, component) => {
-        registered.push({ slot: options.name, component })
+        registered.push({ slot: options.name, key: options.key, component })
         return () => {}
       },
     },
   }
   mod.apply(ctx)
-  const entry = registered.find((item) => item.slot === 'plugins.item')
-  assert.ok(entry, 'plugins.item was registered (dsh ≥ 0.1.7 surface)')
+  const [entry] = registered
+  assert.equal(entry?.slot, supportsBundleSlot ? 'plugins.bundle.config' : 'plugins.item')
   return {
     mod,
     registered,
@@ -176,6 +177,13 @@ test('the page rendering is still the interactive card', () => {
   const page = card(props)
   assert.equal(page.type, 'li')
   assert.ok(elementTypes(page).includes('button'))
+})
+
+test('the bundle settings slot takes precedence over the built-in settings list', () => {
+  const { registered, card, props } = renderSetup(newGeneration(), true)
+  assert.equal(registered.length, 1)
+  assert.equal(registered[0].key, '@anpiluo/dsh-proxy')
+  assert.ok(elementTypes(card(props)).includes('button'))
 })
 
 test('the bundle never binds a host icon by name', () => {

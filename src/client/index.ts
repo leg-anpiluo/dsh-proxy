@@ -1,9 +1,9 @@
 /**
  * dsh-proxy — browser half.
  *
- * The 模型代理 page is registered into the Plugins page's root list slot
- * `plugins.item` (declared at runtime by @deepseek-ai/dsh-client-ui-plugin-manager),
- * bound to the settings document derived from this plugin's volatile Config and
+ * The 模型代理 page is registered on the bundle settings slot when it is
+ * available. Older plugin managers render it through `plugins.item`.
+ * The card uses the settings document derived from this plugin's volatile Config and
  * addressed by its Loader entry id (`dsh-proxy`) through the official
  * `configForms` service. That surface — and the volatile-Config document model
  * behind it — arrived in dsh 0.1.7; older hosts are no longer supported.
@@ -48,6 +48,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * not through its typings.
      */
     'plugins.item': { kind: 'list', scope: 'root' }
+    'plugins.bundle.config': { kind: 'keyed', scope: 'root' }
   }
 }
 
@@ -89,11 +90,19 @@ export function apply(ctx: ClientContext): void {
     t,
   })
 
-  // dsh ≥ 0.1.7: root list slot, keyed by the Loader entry id the Host serves
-  // the settings document under. `order` 50 keeps this third-party page after
-  // the built-in ones (shell 10, agent-loop 20, subagent 30, web-search 40).
+  // The plugin manager declares its sibling slots together. Choose one home
+  // for the settings card when the older, common slot becomes available.
   ctx.slots.inject('plugins.item', function* () {
     resolveScope()
+    if (ctx.slots.spec?.('plugins.bundle.config') !== undefined) {
+      yield ctx.slots.register({
+        name: 'plugins.bundle.config',
+        key: '@anpiluo/dsh-proxy',
+        locale: NS,
+        inject: injected,
+      }, ProxyModelCard)
+      return
+    }
     yield ctx.slots.register({
       name: 'plugins.item',
       id: LLM_PROXY_ENTRY_ID,

@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Config, plainProxyConfig, resolveProxyHosts } from '../lib/index.js'
 /**
  * Resolved plain configuration — the shape a pre-0.1.7 host hands over.
@@ -119,6 +120,87 @@ test('modern DeepSeek authentication failures do not expose provider details', a
   assert.equal(result.ok, false)
   assert.equal(result.status, 401)
   assert.doesNotMatch(JSON.stringify(result), /private-provider-details/)
+})
+
+test('an unresolved native DeepSeek route does not use legacy endpoints or models', async () => {
+  const seam = makeSeam()
+  const auth = {
+    routeKind: (provider) => provider === 'deepseek-official' ? 'api-key' : undefined,
+    candidates: () => [{ kind: 'api-key', unresolved: 'connection', error: new Error('private config') }],
+  }
+  assert.deepEqual(resolveProxyHosts(seam, ['deepseek-official/deepseek-v4-flash'], undefined, auth), [])
+  const rows = listModels(seam, auth)
+  assert.deepEqual(rows.map((row) => [row.modelId, row.host]), [['deepseek-flash', ''], ['deepseek-v4-pro', '']])
+  const result = await runConnectionTest(seam, 'deepseek-official/deepseek-flash', {
+    getDeepSeekAuth: () => auth,
+    fetchImpl: () => assert.fail('unresolved routes must never try a legacy request'),
+  })
+  assert.equal(result.code, 'provider-config')
+  assert.doesNotMatch(JSON.stringify(result), /private config/)
+})
+
+test('DeepSeek account and API-key selections on the same host share routing', () => {
+  const seam = makeSeam()
+  const auth = {
+    routeKind: (provider) => provider === 'deepseek-account' ? 'account' : 'api-key',
+    candidates: () => [{ endpoint: 'https://api.deepseek.com/' }],
+  }
+  const official = 'deepseek-official/deepseek-flash'
+  const account = 'deepseek-account/deepseek-flash'
+  for (const keys of [[official], [account], [official, account]]) {
+    assert.deepEqual(resolveProxyHosts(seam, keys, undefined, auth), ['api.deepseek.com'])
+  }
+})
+
+test('the model bridge uses both native catalogs and keeps API models on account discovery failure', async () => {
+  let accountUnavailable = false
+  const handlers = makeBridgeHandlers(makeSeam(), {
+    getDeepSeekAuth: () => ({
+      routeKind: (provider) => provider === 'deepseek-account' ? 'account' : 'api-key',
+      candidates: () => [{ endpoint: 'https://api.deepseek.com/' }],
+    }),
+    getLlm: () => ({
+      async listModels(provider) {
+        if (provider === 'deepseek-account' && accountUnavailable) throw new Error('private details')
+        return [{ id: 'native-model', name: 'Native model' }]
+      },
+    }),
+  })
+  const both = await handlers.models()
+  assert.deepEqual(both.value.models.map((row) => row.key), ['deepseek-official/native-model', 'deepseek-account/native-model'])
+  assert.deepEqual(both.value.warnings, [])
+  accountUnavailable = true
+  const partial = await handlers.models()
+  assert.deepEqual(partial.value.models.map((row) => row.key), ['deepseek-official/native-model'])
+  assert.deepEqual(partial.value.warnings, ['deepSeekAccountCatalogUnavailable'])
+})
+
+test('native probes classify thrown and streamed auth errors and timeouts', async () => {
+  const seam = makeSeam()
+  const auth = {
+    routeKind: () => 'api-key',
+    candidates: () => [{ endpoint: 'https://api.deepseek.com/' }],
+  }
+  const probe = (stream, timeoutMs) => runConnectionTest(seam, 'deepseek-official/deepseek-flash', {
+    getDeepSeekAuth: () => auth, getLlm: () => ({ stream }), timeoutMs,
+  })
+  const invalid = await probe(() => {
+    throw Object.assign(new Error('private key'), { code: 'INVALID_CREDENTIAL' })
+  })
+  assert.equal(invalid.code, 'auth')
+  assert.match(invalid.message, /API Key 无效/)
+  assert.doesNotMatch(JSON.stringify(invalid), /private key/)
+
+  const expired = await probe(async function* () {
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'ACCOUNT_TOKEN_INVALID', status: 401 } } }
+  })
+  assert.equal(expired.status, 401)
+  assert.match(expired.message, /重新登录/)
+
+  const timedOut = await probe(async function* ({ signal }) {
+    await delay(1000, undefined, { signal })
+  }, 10)
+  assert.equal(timedOut.code, 'timeout')
 })
 
 test('chatCompletionsURL normalizes base URLs', () => {

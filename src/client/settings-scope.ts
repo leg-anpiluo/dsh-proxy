@@ -1,13 +1,9 @@
 /**
- * rc.6-compatible settings scope for dsh-proxy.
+ * Settings scope for dsh-proxy.
  *
- * rc.6 host-apiproxy serves only a hard-coded namespace allowlist, so the
- * official settings scope answers "unavailable" for the `llm-proxy`
- * namespace. This binder wraps the official scope: when it reports the
- * namespace ready the wrapper is a pass-through; when it reports
- * unavailable, a same-origin bridge controller takes over and serves the
- * same SettingsScope contract from this package's host-side bridge routes
- * (/api/dsh-proxy/settings). The Host keeps the bridge loopback-only.
+ * The card prefers the host's configForms service for the `dsh-proxy`
+ * document. While that form is unavailable the same-origin settings bridge
+ * provides the document, including support for legacy namespace responses.
  */
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
@@ -18,16 +14,12 @@ import type { Context } from '@deepseek-ai/cordis'
 // the bare specifier is BOTH the build external and the runtime seed id.
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
-/** Settings namespace owned by the plugin (mirrors lib/settings.js). */
+/** Settings namespace used by legacy bridges. */
 export const LLM_PROXY_NAMESPACE = 'llm-proxy'
 
 /**
  * Cordis Loader entry id the plugin is composed under (mirrors
- * `LLM_PROXY_ENTRY_ID` in lib/index.js).
- *
- * dsh ≥ 0.1.7 addresses a plugin's settings document by this id instead of by
- * a registered namespace, so the `configForms` path asks for it while the
- * bridge and the pre-0.1.7 binder keep using `LLM_PROXY_NAMESPACE`.
+ * `LLM_PROXY_ENTRY_ID` in lib/settings.js).
  */
 export const LLM_PROXY_ENTRY_ID = 'dsh-proxy'
 
@@ -67,6 +59,14 @@ export interface ProxyModelRow {
   inputModalities: string[]
 }
 
+const CATALOG_WARNINGS = ['deepSeekAccountCatalogUnavailable', 'deepSeekApiCatalogUnavailable'] as const
+type CatalogWarning = (typeof CATALOG_WARNINGS)[number]
+
+export interface ProxyModelCatalog {
+  models: ProxyModelRow[]
+  warnings: CatalogWarning[]
+}
+
 /** One connection-test outcome (host bridge `/test`). */
 export interface TestResult {
   key: string
@@ -87,7 +87,7 @@ export interface ProxyModelScope {
   /** Write every staged field in one batch (batch validation on the bridge). */
   mutate(fields: FieldWrite[]): Promise<{ ok: boolean; code?: string; message?: string }>
   /** Fetch the selectable model list from the host bridge. */
-  listModels(): Promise<ProxyModelRow[]>
+  listModels(): Promise<ProxyModelCatalog>
   /** Probe one model key from the host (rides the proxy routing + retry). */
   test(key: string): Promise<TestResult>
   /** Stop queued operations and wait for the current call to settle. */
@@ -142,12 +142,12 @@ function createBridgeApi(fetchFn: typeof fetch) {
   return {
     describe: (): Promise<BridgeResult> => post('/describe', {}),
     mutate: (payload: unknown): Promise<BridgeResult> => post('/mutate', payload),
-    models: async (): Promise<ProxyModelRow[]> => {
+    models: async (): Promise<ProxyModelCatalog> => {
       const result = await post('/models', {})
-      if (!result.ok || typeof result.value !== 'object' || result.value === null) return []
-      const value = result.value as { models?: unknown }
-      if (!Array.isArray(value.models)) return []
-      return value.models.filter(isModelRow)
+      const value = result.value as { models?: unknown; warnings?: unknown } | undefined
+      if (!result.ok || !Array.isArray(value?.models)) throw new Error('Model catalog unavailable')
+      const warnings = Array.isArray(value.warnings) ? value.warnings : []
+      return { models: value.models.filter(isModelRow), warnings: CATALOG_WARNINGS.filter((warning) => warnings.includes(warning)) }
     },
     test: async (key: string): Promise<TestResult> => {
       const result = await post('/test', { key })
@@ -179,6 +179,7 @@ class BridgeScopeController implements ProxyModelScope {
   private readonly store: ReturnType<typeof createSnapshotStore<StoreState>>
   private tail: Promise<void> = Promise.resolve()
   private disposed = false
+  private namespace = LLM_PROXY_NAMESPACE
 
   constructor(fetchFn: typeof fetch) {
     this.api = createBridgeApi(fetchFn)
@@ -246,7 +247,9 @@ class BridgeScopeController implements ProxyModelScope {
       return
     }
     const value = response.value as { namespaces?: BridgeView[]; writable?: boolean }
-    const view = (value.namespaces ?? []).find((candidate) => candidate.ns === LLM_PROXY_NAMESPACE)
+    const views = value.namespaces ?? []
+    const view = views.find((candidate) => candidate.ns === LLM_PROXY_ENTRY_ID)
+      ?? views.find((candidate) => candidate.ns === LLM_PROXY_NAMESPACE)
     if (view === undefined) {
       this.store.update((draft) => {
         draft.status = 'unavailable'
@@ -265,7 +268,7 @@ class BridgeScopeController implements ProxyModelScope {
     let response: BridgeResult
     try {
       response = await this.api.mutate({
-        ns: LLM_PROXY_NAMESPACE,
+        ns: this.namespace,
         ops,
         ...(revision === undefined ? {} : { expectedRevision: revision }),
       })
@@ -285,6 +288,7 @@ class BridgeScopeController implements ProxyModelScope {
   }
 
   private accept(view: BridgeView, writable: boolean) {
+    this.namespace = view.ns
     this.store.update((draft) => {
       draft.revision = view.revision
       draft.base = view.base

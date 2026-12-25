@@ -13,7 +13,8 @@
  */
 import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
-import { setGlobalDispatcher, fetch, RetryAgent } from 'undici'
+import { getGlobalDispatcher, setGlobalDispatcher, fetch, request } from 'undici'
+import { makeInstaller } from '../lib/index.js'
 import { RoutingDispatcher } from '../lib/routing-dispatcher.js'
 
 function listen(server, host = '127.0.0.1') {
@@ -36,9 +37,18 @@ const directServer = createServer((req, res) => {
   res.end('direct')
 })
 const flakyHits = []
-const flakyServer = createServer((req, res) => {
-  flakyHits.push(req.url)
-  if (flakyHits.length <= 1) {
+const flakyServer = createServer(async (req, res) => {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const body = Buffer.concat(chunks).toString()
+  const firstAttempt = !flakyHits.some((hit) => hit.url === req.url)
+  flakyHits.push({ url: req.url, body })
+  if (req.url === '/fetch-post') {
+    res.writeHead(429, { 'content-type': 'text/plain' })
+    res.end('resource pool tpm exhausted')
+    return
+  }
+  if (firstAttempt) {
     res.writeHead(503, { 'content-type': 'text/plain' })
     res.end('busy')
     return
@@ -51,6 +61,7 @@ const proxyPort = await listen(proxyServer, '127.0.0.1')
 const directPort = await listen(directServer, '127.0.0.1')
 const flakyPort = await listen(flakyServer, '127.0.0.1')
 const undici = await import('undici')
+const originalDispatcher = getGlobalDispatcher()
 const quietLogger = { info() {}, warn() {}, error() {} }
 
 // --- Scenario A: default direct + proxied host routing --------------------------
@@ -74,36 +85,32 @@ const direct = await (await fetch(`http://127.0.0.1:${directPort}/bye`)).text()
 assert.equal(direct, 'direct', 'expected unselected host 127.0.0.1 to stay direct')
 assert.ok(directHits.length >= 1, 'direct server should have been hit')
 
+setGlobalDispatcher(originalDispatcher)
 await dispatcher.close()
 
-// --- Scenario B: retry on 503 (direct path, RetryAgent wrapper) -----------------
-const retrying = new RetryAgent(new RoutingDispatcher({
-  undici,
-  proxyHost: '127.0.0.1',
-  proxyPort,
-  proxyHosts: ['127.0.0.2'],
-  logger: quietLogger,
-}), {
-  throwOnError: false,
-  maxRetries: 3,
-  minTimeout: 10,
-  timeoutFactor: 1,
-  maxTimeout: 20,
-  methods: ['POST', 'GET'],
-  statusCodes: [429, 500, 502, 503, 504],
-})
-setGlobalDispatcher(retrying)
-const before = flakyHits.length
-// 127.0.0.1 is NOT proxied → direct to flakyServer, which 503s once then succeeds.
-const flakyResult = await (await fetch(`http://127.0.0.1:${flakyPort}/retry-me`)).text()
-assert.equal(flakyResult, 'flaky-ok', 'first 503 must be retried and the retry must succeed')
-assert.ok(flakyHits.length >= before + 2, 'at least one retry should have reached the server')
-await retrying.close()
+// Exercise the production installer with both fetch and replayable undici bodies.
+const installer = makeInstaller({ logger: quietLogger }, undici)
+installer.install(undefined, { retries: 1, retryIntervalMs: 10, failoverEnabled: false })
+const base = `http://127.0.0.1:${flakyPort}`
+const payload = JSON.stringify({ input: '你好' })
+try {
+  assert.equal(await (await fetch(`${base}/retry-me`)).text(), 'flaky-ok')
+  assert.equal(flakyHits.filter((hit) => hit.url === '/retry-me').length, 2)
 
-await close(proxyServer)
-await close(directServer)
-await close(flakyServer)
-console.log('SMOKE TEST PASSED: default-direct routing, proxied host, 503 retry all verified')
+  const post = await globalThis.fetch(`${base}/fetch-post`, { method: 'POST', body: payload })
+  assert.equal(post.status, 429)
+  assert.equal(await post.text(), 'resource pool tpm exhausted')
+  assert.deepEqual(flakyHits.filter((hit) => hit.url === '/fetch-post').map((hit) => hit.body), [payload])
+
+  const replayable = await request(`${base}/buffer-post`, { method: 'POST', body: Buffer.from(payload) })
+  assert.equal(replayable.statusCode, 200)
+  assert.equal(await replayable.body.text(), 'flaky-ok')
+  assert.deepEqual(flakyHits.filter((hit) => hit.url === '/buffer-post').map((hit) => hit.body), [payload, payload])
+} finally {
+  installer.teardown()
+  await Promise.all([close(proxyServer), close(directServer), close(flakyServer)])
+}
+console.log('SMOKE TEST PASSED: routing, 503 retry, and one-shot POST 429 response verified')
 // Let undici's agent pool drain before exiting to avoid a Windows UV assertion.
 await new Promise((resolve) => setTimeout(resolve, 50))
 process.exit(0)

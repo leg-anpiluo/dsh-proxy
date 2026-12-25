@@ -13,16 +13,16 @@ DSH 模型代理插件：给请求按「目标域名」分流——选中的模�
 - **按模型走代理**：在 DSH 设置页（插件 → 模型代理）勾选需要走代理的模型（如 `deepseek-v4-flash`），该模型的请求自动经 `proxyHost:proxyPort`（默认 `127.0.0.1:7897`，即 Clash）转发；未勾选的模型（DeepSeek、小米、通义等国内 API）保持直连。路由按模型的 **API 地址（baseURL host）** 生效：选中一个模型后，同一地址下的所有模型都会走代理（例如 B.AI 的 `deepseek-v4-flash` 与 `deepseek-v4-flash-vision-exp` 共享 `api.b.ai`）。
 - **直连失败自动回退（v2.0.0）**：所有**没有**走代理的请求——网络搜索、web_fetch、国内模型 API 等一切走全局 `fetch` 的目标——直连传输层失败（连接拒绝 / DNS 失败 / 超时 / 连接重置，且响应尚未开始）时，自动经回退代理重发一次。回退端点默认复用主代理（`proxyHost:proxyPort`），可用 `failoverProxy` 指定专用地址（`http://` / `https://` / `socks5://`）。走代理的模型不参与回退（它们本就没有直连路径）；本机服务（localhost / 127.0.0.1 / ::1）永不回退；流式请求体不可重放时不回退。
 - **失败主机负缓存**：某地址回退成功后，在 `negativeCacheTtlMs` 窗口内（默认 60s）直接走代理，不再重复支付直连超时；窗口内直连一旦成功立即恢复直连优先。
-- **失败自动重试**：对断连（连接已建立后的 ECONNRESET 等）、HTTP 429 限流、5xx 错误自动重试（默认 3 次、间隔 1s），减少免费额度被瞬时错误打断。CONNECT 级失败由回退层处理，重试只管「已连上后」的中途断开与状态码，不会反复锤打死路径。
-- **模型列表与官方一致**：只配了 `apiKeyEnv`、没写 `models` 的 provider（如 `xiaomi`），其模型从 pi-ai 内置目录（`@earendil-works/pi-ai`）回退补齐；`llm-deepseek` 命名空间即使保持默认空文档（`llm-deepseek: {}`）也回退官方内置目录（`https://api.deepseek.com` + `DEEPSEEK_API_KEY`），`deepseek-official/*` 模型开箱可用。勾选列表与 DSH 官方模型选择器完全同步。
+- **失败自动重试**：传输层对可重放请求的断连、429、部分 5xx 自动重试（默认 3 次、间隔 1s）。一次性请求体（包括 Node `fetch` 发送的 JSON POST）会把原始响应交给 DSH，模型供应商的 `retryPolicy` 可重新构造请求再试。CONNECT 级失败由回退层处理。
+- **模型列表**：新版 DSH 的 DeepSeek API Key 与账号模型均从宿主发现，API Key 线路在目录不可用时保留设置中的模型或内置默认项。仅配置 `apiKeyEnv` 的 pi-ai 供应商可使用 pi-ai 内置目录。
 - **retryPolicy 镜像**：卡片上的 `retries`/`retryIntervalMs` 会镜像进被勾选 provider 的官方 `retryPolicy`（驱动设置页可见的 `(retry/maximum)` 提示），取消勾选自动还原官方默认值——一套配置同时驱动传输层重试与官方重试 UI。
 - **测试连接**：走代理的模型列表每行新增「测试连接」按钮，探测请求走插件自己的全局 dispatcher（即真实代理路径：勾选模型经代理、其余直连），返回 HTTP 状态 / 耗时 / 经代理或直连；失败时直接显示提供方返回的错误 body（脱敏、截断），如 B.AI 的 `max_tokens` 限制一眼可见。注意：测试走**已保存**的配置——改了勾选后请先点「保存」再测试。
-- **保存即生效，无需重启**：设置写入 `llm-proxy` 命名空间后运行时整体替换 dispatcher，不碰 `settings.yaml` 里的供应商配置。冷启动时若 provider 命名空间（`llm-pi-ai`/`llm-deepseek`）尚未注册，插件会带退避重试直到可解析代理域名，不再需要手动"恢复默认再保存"。
+- **保存即生效，无需重启**：宿主把修改写入 `dsh-proxy` 设置文档，插件随即更新 dispatcher。冷启动时插件等待供应商设置可用后重新解析代理域名。
 
 ## 用什么技术
 
 - **undici 全局 Dispatcher 注入**：`RetryAgent(FailoverDispatcher(RoutingDispatcher))` 挂到 Node 全局——`RoutingDispatcher`（按 hostname 路由：选中模型 host → ProxyAgent，其余直连）、`FailoverDispatcher`（直连路径的回退 + 负缓存）、官方 `RetryAgent`（429/5xx 与中途断开重试）。LLM 请求与搜索、web_fetch 等（OpenAI SDK → undici fetch）自动经过它，位于 LLM 适配器之下、供应商之上。
-- **Cordis 插件**：宿主侧设置文档由插件 `volatile()` 后的 Config 派生（`lib/settings.js`），按 loader entry id `dsh-proxy` 寻址；浏览器侧设置卡片（`src/client/`，挂 `plugins.item` slot，走官方 `configForms`、bridge 兜底）。
+- **Cordis 插件**：宿主按 loader entry id `dsh-proxy` 提供设置文档，客户端使用官方 `configForms`，必要时走 bridge。新版插件管理器在 `@anpiluo/dsh-proxy` 的详情页展示设置，旧版通过内置插件列表展示。
 - **客户端构建**：tsdown（Rolldown）打包 `lib/client.js`，经 `window.__ModuleLoader__` 注入前端。
 
 ## 适合什么场景
@@ -48,11 +48,11 @@ dsh plugin --profile web add C:/path/to/dsh-llm-proxy
 
 **DSH 下限：0.1.7**（0.1.0–0.1.6 自 v2.2.0 起不再支持；那些版本请继续用 `@anpiluo/dsh-proxy@2.1.x`）。低于下限时插件会打一条明确日志并保持不介入，不会崩。
 
-当前源码同时声明支持 DSH 0.3.x 和 `0.4.0-alpha.1`。DSH 新版区分 DeepSeek API Key 和账号登录两条模型线路。账号模型列表与连接测试使用 DSH 的模型适配器，代理分流使用宿主为该线路配置的地址。
+当前源码同时声明支持 DSH 0.3.x 和 `0.4.0-alpha.1`。DeepSeek API Key 和账号登录是两条模型线路。两条线路默认共用 `api.deepseek.com`，勾选其中任意模型会让该主机上的两条线路一起走代理。配置不同的主机名后，可以分别分流。
 
 | 组件 | 要求 | 说明 |
 |---|---|---|
-| 客户端设置卡 | 插件页根列表槽位 `plugins.item` | 设置文档不再是「注册的命名空间」，而是由插件 `volatile()` 后的 Config 派生、按 **loader entry id `dsh-proxy`** 寻址；浏览器半边经官方 `configForms` 服务读写它，配置改动由 loader 就地提交并触发 `loader/volatile-update` |
+| 客户端设置卡 | `plugins.bundle.config` 或 `plugins.item` | 设置文档按 **loader entry id `dsh-proxy`** 寻址，配置改动由 loader 就地提交并触发 `loader/volatile-update` |
 | 宿主半边（dispatcher / 设置桥 / 路由） | DSH ≥ 0.1.7 | 纯 Node ESM。设置文档由插件 `volatile()` 后的 Config 派生，写入由 loader 就地提交并触发 `loader/volatile-update`；install/热更新固定走这一条路径 |
 | 与官方出站代理共存 | DSH ≥ 0.1.3 | 宿主在插件加载前已装好 `@deepseek-ai/dsh-http-proxy` 的全局 dispatcher（读 `HTTP_PROXY`/`HTTPS_PROXY`）。插件不再用私有 Agent 覆盖**直连**路径，而是**链接**到它——本机出站策略继续生效，插件只接管「走代理的模型」那部分 host；卸载时也绝不关闭宿主的 dispatcher |
 | `@earendil-works/pi-ai` | 可选（peer） | 宿主（dsh-llm-pi-ai）提供时模型目录与官方选择器同步；未提供时目录型 provider 显示占位行 |

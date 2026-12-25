@@ -41,14 +41,14 @@ function merge(base, user) {
 }
 
 /** A fake host settings seam with register/get/watch/describe/mutate. */
-function makeFakeSeam({ base = {}, conflict = false, writable = true, extraNamespaces = [], emit = null } = {}) {
+function makeFakeSeam({ base = {}, conflict = false, writable = true, extraNamespaces = [], emit = null, namespace = 'llm-proxy' } = {}) {
   const user = {}
   let revision = 0
   const watchers = new Set()
   const registered = new Set()
   const resolved = () => merge(base, user)
   const descriptors = [
-    { ns: 'llm-proxy', schema: {}, value: resolved(), base, user: { ...user }, revision },
+    { ns: namespace, schema: {}, value: resolved(), base, user: { ...user }, revision },
     ...extraNamespaces,
   ]
   const seam = {
@@ -59,7 +59,7 @@ function makeFakeSeam({ base = {}, conflict = false, writable = true, extraNames
       return descriptors
     },
     async mutate(ns, ops, expectedRevision) {
-      if (String(ns) !== 'llm-proxy') return // provider-namespace writes (retryPolicy mirror)
+      if (String(ns) !== namespace) return // provider-namespace writes (retryPolicy mirror)
       if (conflict) throw new SettingsConflictError('stale revision')
       for (const op of ops) {
         const [field] = op.path
@@ -67,7 +67,7 @@ function makeFakeSeam({ base = {}, conflict = false, writable = true, extraNames
         else delete user[field]
       }
       revision += 1
-      descriptors[0] = { ns: 'llm-proxy', schema: {}, value: resolved(), base, user: { ...user }, revision }
+      descriptors[0] = { ns: namespace, schema: {}, value: resolved(), base, user: { ...user }, revision }
       // dsh ≥ 0.1.7 announces a committed write as `loader/volatile-update`
       // on the plugin fiber; the plugin then re-reads the live accessors.
       emit?.('loader/volatile-update')
@@ -271,6 +271,29 @@ test('bridge mutate refuses unknown namespaces', async () => {
   const result = await handlers.mutate({ ns: 'other-plugin', ops: [] })
   assert.equal(result.ok, false)
   assert.equal(result.code, 'settings-rejected')
+})
+
+test('bridge prefers the loader entry and writes it with the supplied revision', async () => {
+  const { seam, state } = makeFakeSeam({
+    namespace: 'dsh-proxy',
+    base: resolveConfig({}),
+    extraNamespaces: [{ ns: 'llm-proxy', value: { proxyPort: 1234 } }],
+  })
+  const mutate = seam.mutate
+  seam.mutate = (namespace, ops, revision) => {
+    assert.equal(namespace, 'dsh-proxy')
+    assert.equal(revision, 0)
+    return mutate(namespace, ops, revision)
+  }
+  const handlers = makeBridgeHandlers(seam)
+  const described = await handlers.describe()
+  assert.equal(described.value.namespaces[0].ns, 'dsh-proxy')
+  assert.equal(described.value.namespaces[0].value.proxyPort, 7897)
+  const result = await handlers.mutate({
+    ns: 'dsh-proxy', expectedRevision: 0, ops: [{ op: 'set', path: ['proxyPort'], value: 7898 }],
+  })
+  assert.equal(result.value.revision, 1)
+  assert.equal(state.user.proxyPort, 7898)
 })
 
 test('bridge mutate rejects malformed bodies', async () => {

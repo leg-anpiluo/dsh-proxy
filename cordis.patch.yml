@@ -1,4 +1,4 @@
-# @anpiluo/dsh-proxy v2.2.0 — bundle patch: inserts the LLM proxy-routing plugin row (deployment-global).
+# @anpiluo/dsh-proxy v2.2.1 — bundle patch: inserts the LLM proxy-routing plugin row (deployment-global).
 #
 # v2.2.0: support floor raised to dsh 0.1.7 (0.1.0–0.1.6 dropped; stay on
 #   @anpiluo/dsh-proxy@2.1.x there). Removed the multimodal mirror entirely —
